@@ -1,0 +1,34 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Model artifacts & data (store in GCS, not git)
+*.pt
+*.pth
+*.onnx
+*.safetensors
+data/
+checkpoints/
+
+# Raw benchmark output (commit summarized results only)
+benchmarks/results/raw/
+
+# Secrets & env
+.env
+*.key.json
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+
+# OS
+.DS_Store
+
+# Local-only AI assistant context
+CLAUDE.md
