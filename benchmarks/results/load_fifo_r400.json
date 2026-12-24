@@ -1,0 +1,53 @@
+{
+  "study": "load_test",
+  "label": "fifo",
+  "url": "http://127.0.0.1:8000/v1/models/cnn/versions/v1:predict",
+  "settings": {
+    "host": "http://127.0.0.1:8000",
+    "model": "cnn",
+    "version": "v1",
+    "rate": "400.0",
+    "duration": "20.0",
+    "deadline_ms": "50.0",
+    "timeout_s": "10.0",
+    "num_payloads": "256",
+    "data_dir": "data",
+    "seed": "0",
+    "label": "fifo",
+    "out": "benchmarks/results/load_fifo_r400.json"
+  },
+  "environment": {
+    "timestamp_utc": "2026-12-24T02:30:36+00:00",
+    "platform": "macOS-26.5-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu": "Apple M1",
+    "cpu_count": 8,
+    "python": "3.12.7",
+    "torch": "2.16.0",
+    "torch_threads": 4,
+    "mps_available": true,
+    "cuda_available": false,
+    "environment_label": "local"
+  },
+  "summary": {
+    "offered_rate_rps": 400.0,
+    "sent": 7854,
+    "succeeded": 7854,
+    "failed": 0,
+    "within_deadline": 7854,
+    "elapsed_s": 20.006,
+    "send_window_s": 20.0,
+    "throughput_rps": 392.58,
+    "goodput_rps": 392.58,
+    "deadline_ms": 50.0,
+    "client_send_lag_p99_ms": 2.041,
+    "valid": true,
+    "p50_ms": 2.924,
+    "p95_ms": 5.735,
+    "p99_ms": 7.453,
+    "max_ms": 12.327,
+    "server_mean_queue_ms": 1.038,
+    "server_mean_execution_ms": 1.103,
+    "errors": {}
+  }
+}

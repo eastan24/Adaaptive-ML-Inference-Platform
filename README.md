@@ -2,7 +2,7 @@
 
 A cloud-native inference platform that serves several neural network architectures. It uses model-aware request scheduling, adaptive batching, distributed workers, autoscaling and end-to-end observability, and is deployed on Google Kubernetes Engine.
 
-> **Status: early development.** The design and roadmap are below. Features are checked off as they are implemented, and results are published only once they have been measured.
+> **Status: early development.** Step 1 is complete: a trained CNN, the model runtime, a FIFO inference API and baseline benchmarks. The design and roadmap are below, and results are published only once they have been measured.
 
 ---
 
@@ -87,9 +87,62 @@ The primary metric is **goodput**: successful requests completed *within their d
 
 For fair comparisons, every experiment uses identical model weights, hardware and inputs; warms up before measuring; repeats runs and reports variance; records failed and timed-out requests; and checks that batched outputs match unbatched outputs. Local (Apple Silicon) results and cloud results are reported separately.
 
+## Quickstart
+
+```bash
+uv venv --python 3.12 && uv pip install -e ".[dev]"
+source .venv/bin/activate
+
+pytest -q                                   # tests (no trained model needed)
+python -m models.vision.train               # train the CNN -> checkpoints/cnn/v1.pt
+uvicorn gateway.api:app --port 8000         # serve it
+
+# in another terminal
+python -m benchmarks.batch_size_study --device cpu
+python -m benchmarks.workload_generator --rate 200 --duration 20 --deadline-ms 50
+```
+
 ## Results
 
-*No results yet. Measured results will be published here, and in `docs/benchmark_report.md`, as experiments are completed.*
+All numbers below were measured locally on **Apple M1 (8 GB), macOS 26.5, Python 3.12, PyTorch 2.16.0**. Cloud results will be reported separately. Raw data and environment details are in [`benchmarks/results/`](benchmarks/results/).
+
+**Model:** `cnn:v1`, a 307,946-parameter CNN, reached **88.3% test accuracy** on CIFAR-10 after 20 epochs (best validation epoch 19).
+
+### Batch size vs. throughput (engine only, no HTTP)
+p50 of 300 forward passes per batch size, measured as 3 repeats × 100.
+
+| Batch size | CPU p50 (ms) | CPU throughput (img/s) | MPS p50 (ms) | MPS throughput (img/s) |
+|---:|---:|---:|---:|---:|
+| 1 | 0.68 | 1,474 | 0.88 | 1,133 |
+| 2 | 1.36 | 1,473 | 0.84 | 2,381 |
+| 4 | 2.02 | 1,985 | 1.00 | 4,015 |
+| 8 | 3.66 | 2,187 | 1.31 | 6,123 |
+| 16 | 7.17 | 2,231 | 2.24 | 7,157 |
+| 32 | 14.60 | 2,191 | 4.03 | 7,934 |
+
+**Observations:**
+- On CPU, batching improves throughput by only about 1.5×, and it plateaus around batch size 8.
+- On the M1 GPU (MPS), batch size 1 is *slower* than on CPU, because kernel-launch overhead dominates. But throughput keeps scaling to about 7× by batch size 32.
+- So how much batching helps depends on the hardware. This is the motivation for profile-guided scheduling.
+
+### Baseline: FIFO serving, no batching (CPU, end to end over HTTP)
+Poisson arrivals, 20 s per load level, 50 ms deadline, a single run per level.
+
+| Offered load (req/s) | Throughput (req/s) | Goodput (req/s) | p50 (ms) | p99 (ms) | Mean server queue wait (ms) |
+|---:|---:|---:|---:|---:|---:|
+| 50 | 49.9 | 49.9 | 7.3 | 14.0 | 1.1 |
+| 200 | 196.9 | 196.8 | 4.0 | 11.2 | 1.1 |
+| 400 | 392.6 | 392.6 | 2.9 | 7.5 | 1.0 |
+| 600 | 587.6 | 585.2 | 4.2 | 31.3 | 3.4 |
+| 800 | 757.7 | 256.3 | 181.7 | 868.2 | 246.1 |
+| 1000* | 572.8 | 3.3 | 7,630 | 10,672 | 6,540 |
+
+\* The load generator fell behind schedule at 1000 req/s (p99 send lag 89 ms), and the run had 2,246 client timeouts. Treat that row as qualitative only.
+
+**Observations:**
+- Past about 600 req/s, the single-request server saturates. Requests queue without bound, and **goodput collapses** even though raw throughput stays high: at 800 req/s, two-thirds of responses miss their deadline.
+- The server has no admission control or batching yet, which is what the next stage adds.
+- The client runs on the same machine as the server, so absolute latencies include contention between the two.
 
 ## Technology
 
@@ -102,7 +155,7 @@ For fair comparisons, every experiment uses identical model weights, hardware an
 ## Roadmap
 
 **Release 1: local platform**
-- [ ] CNN model, model interface and baseline inference API
+- [x] CNN model, model interface and baseline inference API
 - [ ] Async queues, request deadlines, bounded queues, dynamic batching
 - [ ] Transformer workload with length-aware batching
 - [ ] Containerized multi-worker setup, Kubernetes manifests, Prometheus metrics

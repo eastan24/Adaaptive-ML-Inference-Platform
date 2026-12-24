@@ -1,0 +1,83 @@
+{
+  "study": "batch_size",
+  "model": {
+    "name": "cnn",
+    "version": "v1",
+    "num_parameters": 307946
+  },
+  "device": "mps",
+  "settings": {
+    "warmup": 20,
+    "iterations": 100,
+    "repeats": 3
+  },
+  "environment": {
+    "timestamp_utc": "2026-12-24T02:14:19+00:00",
+    "platform": "macOS-26.5-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu": "Apple M1",
+    "cpu_count": 8,
+    "python": "3.12.7",
+    "torch": "2.16.0",
+    "torch_threads": 4,
+    "mps_available": true,
+    "cuda_available": false,
+    "environment_label": "local"
+  },
+  "results": [
+    {
+      "batch_size": 1,
+      "p50_ms": 0.883,
+      "p95_ms": 0.9434,
+      "per_image_ms": 0.883,
+      "throughput_img_per_s": 1132.5,
+      "p50_ms_across_repeats_stdev": 0.0191,
+      "samples": 300
+    },
+    {
+      "batch_size": 2,
+      "p50_ms": 0.84,
+      "p95_ms": 0.8756,
+      "per_image_ms": 0.42,
+      "throughput_img_per_s": 2381.0,
+      "p50_ms_across_repeats_stdev": 0.0105,
+      "samples": 300
+    },
+    {
+      "batch_size": 4,
+      "p50_ms": 0.9963,
+      "p95_ms": 1.077,
+      "per_image_ms": 0.2491,
+      "throughput_img_per_s": 4014.7,
+      "p50_ms_across_repeats_stdev": 0.0137,
+      "samples": 300
+    },
+    {
+      "batch_size": 8,
+      "p50_ms": 1.3065,
+      "p95_ms": 1.3566,
+      "per_image_ms": 0.1633,
+      "throughput_img_per_s": 6123.3,
+      "p50_ms_across_repeats_stdev": 0.017,
+      "samples": 300
+    },
+    {
+      "batch_size": 16,
+      "p50_ms": 2.2356,
+      "p95_ms": 2.4142,
+      "per_image_ms": 0.1397,
+      "throughput_img_per_s": 7156.8,
+      "p50_ms_across_repeats_stdev": 0.1261,
+      "samples": 300
+    },
+    {
+      "batch_size": 32,
+      "p50_ms": 4.0334,
+      "p95_ms": 4.3175,
+      "per_image_ms": 0.126,
+      "throughput_img_per_s": 7933.8,
+      "p50_ms_across_repeats_stdev": 0.0913,
+      "samples": 300
+    }
+  ]
+}
