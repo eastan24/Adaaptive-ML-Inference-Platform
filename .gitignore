@@ -4,6 +4,9 @@ venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+*.egg-info/
+build/
+dist/
 .ipynb_checkpoints/
 
 # Model artifacts & data (store in GCS, not git)
@@ -32,3 +35,6 @@ benchmarks/results/raw/
 
 # Local-only AI assistant context
 CLAUDE.md
+
+# Private planning notes (not published)
+private/
