@@ -29,7 +29,7 @@ import statistics
 import time
 from pathlib import Path
 
-import httpx
+import aiohttp
 
 from benchmarks.batch_size_study import percentile
 from benchmarks.env_info import environment
@@ -45,26 +45,36 @@ def load_payloads(data_dir: Path, n: int, seed: int) -> list[str]:
 
 
 async def run(url: str, rate: float, duration: float, deadline_ms: float,
-              payloads: list[str], timeout_s: float, seed: int) -> dict:
+              payloads: list[str], timeout_s: float, seed: int,
+              max_send_lag_ms: float = 5.0) -> dict:
     rng = random.Random(seed)
     records: list[dict] = []
+    send_lags_ms: list[float] = []
 
-    async with httpx.AsyncClient(timeout=timeout_s,
-                                 limits=httpx.Limits(max_connections=1000)) as client:
-        async def one(payload: str) -> None:
-            t0 = time.perf_counter()
+    # aiohttp has much lower per-request CPU cost than httpx. That matters,
+    # because the client must never be the bottleneck of the experiment.
+    timeout = aiohttp.ClientTimeout(total=timeout_s)
+    connector = aiohttp.TCPConnector(limit=0)  # no client-side connection cap
+    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+        async def one(payload: str, scheduled: float) -> None:
             rec = {"ok": False}
             try:
-                r = await client.post(url, json={"image_b64": payload})
-                rec["status"] = r.status_code
-                if r.status_code == 200:
-                    rec["ok"] = True
-                    rec["server"] = r.json()["timing"]
-            except httpx.TimeoutException:
+                async with session.post(url, json={"image_b64": payload}) as r:
+                    rec["status"] = r.status
+                    if r.status == 200:
+                        rec["ok"] = True
+                        rec["server"] = (await r.json())["timing"]
+                    else:
+                        await r.read()
+            except asyncio.TimeoutError:
                 rec["status"] = "timeout"
-            except httpx.HTTPError as exc:
+            except aiohttp.ClientError as exc:
                 rec["status"] = type(exc).__name__
-            rec["latency_ms"] = (time.perf_counter() - t0) * 1000
+            # Latency is measured from the *scheduled* send time, not the
+            # actual one. If the client falls behind, that delay still counts
+            # against the system, which avoids "coordinated omission"
+            # (silently dropping the slowest moments from the measurement).
+            rec["latency_ms"] = (time.perf_counter() - scheduled) * 1000
             records.append(rec)
 
         tasks, start = [], time.perf_counter()
@@ -73,7 +83,8 @@ async def run(url: str, rate: float, duration: float, deadline_ms: float,
             delay = next_send - time.perf_counter()
             if delay > 0:
                 await asyncio.sleep(delay)
-            tasks.append(asyncio.create_task(one(rng.choice(payloads))))
+            send_lags_ms.append(max(0.0, (time.perf_counter() - next_send) * 1000))
+            tasks.append(asyncio.create_task(one(rng.choice(payloads), next_send)))
             next_send += rng.expovariate(rate)  # Poisson arrivals
         send_window = time.perf_counter() - start
         await asyncio.gather(*tasks)
@@ -93,7 +104,15 @@ async def run(url: str, rate: float, duration: float, deadline_ms: float,
         "throughput_rps": round(len(ok) / elapsed, 2),
         "goodput_rps": round(len(on_time) / elapsed, 2),
         "deadline_ms": deadline_ms,
+        # Client health: how late the generator sent requests vs. the schedule.
+        # A large lag means the *client* was the bottleneck and the run is invalid.
+        "client_send_lag_p99_ms": round(percentile(send_lags_ms, 99), 3) if send_lags_ms else 0.0,
     }
+    summary["valid"] = summary["client_send_lag_p99_ms"] <= max_send_lag_ms
+    if not summary["valid"]:
+        summary["warning"] = (f"client fell behind schedule (p99 send lag "
+                              f"{summary['client_send_lag_p99_ms']} ms > {max_send_lag_ms} ms); "
+                              "results reflect the load generator, not the server")
     if lat:
         summary.update({
             "p50_ms": round(percentile(lat, 50), 3),
