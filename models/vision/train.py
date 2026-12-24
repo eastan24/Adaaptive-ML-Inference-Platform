@@ -167,7 +167,9 @@ def main() -> None:
             "test_accuracy": test_acc,
             "best_epoch": best_epoch,
             "train_args": {k: str(v) for k, v in vars(args).items()},
-            "torch_version": torch.__version__,
+            # str(): torch.__version__ is a TorchVersion object, which the
+            # safe (weights_only) loader refuses to unpickle.
+            "torch_version": str(torch.__version__),
             "trained_on": f"{platform.platform()} / {device}",
         },
     }, out)
