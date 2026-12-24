@@ -1,0 +1,28 @@
+[project]
+name = "adaptive-ml-inference-platform"
+version = "0.1.0"
+description = "A cloud-native, model-aware ML inference platform with adaptive batching."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["models*", "runtime*", "gateway*", "benchmarks*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
