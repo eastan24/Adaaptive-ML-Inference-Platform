@@ -2,7 +2,7 @@
 
 A cloud-native inference platform that serves several neural network architectures. It uses model-aware request scheduling, adaptive batching, distributed workers, autoscaling and end-to-end observability, and is deployed on Google Kubernetes Engine.
 
-> **Status: early development.** Step 1 is complete: a trained CNN, the model runtime, a FIFO inference API and baseline benchmarks. The design and roadmap are below, and results are published only once they have been measured.
+> **Status: early development.** Implemented so far: a trained CNN, the model runtime, an inference API with a bounded queue, request deadlines, and FIFO, fixed-size and dynamic batching, plus benchmarks. The design and roadmap are below, and results are published only once they have been measured.
 
 ---
 
@@ -95,12 +95,23 @@ source .venv/bin/activate
 
 pytest -q                                   # tests (no trained model needed)
 python -m models.vision.train               # train the CNN -> checkpoints/cnn/v1.pt
-uvicorn gateway.api:app --port 8000         # serve it
+AIP_SCHEDULER=dynamic uvicorn gateway.api:app --port 8000   # serve it with dynamic batching
 
 # in another terminal
 python -m benchmarks.batch_size_study --device cpu
 python -m benchmarks.workload_generator --rate 200 --duration 20 --deadline-ms 50
+python -m benchmarks.scheduler_comparison --device cpu      # FIFO vs. fixed vs. dynamic
 ```
+
+**Server settings** (environment variables): `AIP_SCHEDULER` (`fifo` | `fixed` | `dynamic`), `AIP_MAX_BATCH_SIZE`, `AIP_MAX_WAIT_MS`, `AIP_QUEUE_CAPACITY` (default 128), `AIP_DEFAULT_DEADLINE_MS` (default 100) and `AIP_DEVICE` (`cpu` | `mps`).
+
+**Overload behavior:**
+
+| Situation | Response |
+|---|---|
+| Queue full | `429 Too Many Requests` with `Retry-After`, returned immediately |
+| Deadline passed while queued | `504`; the request is dropped before it uses any compute |
+| Starting up or shutting down | `503`; on shutdown, readiness fails first and then queued work drains |
 
 ## Results
 
@@ -144,6 +155,38 @@ Poisson arrivals, 20 s per load level, 50 ms deadline, a single run per level.
 - The server has no admission control or batching yet, which is what the next stage adds.
 - The client runs on the same machine as the server, so absolute latencies include contention between the two.
 
+### Scheduler comparison: FIFO vs. fixed-size vs. dynamic batching (CPU, H1)
+Each policy runs in its own server process with the same weights, inputs, seed, queue capacity (128) and 50 ms deadline. Load is Poisson, 15 s per level, a single run per level ([raw data](benchmarks/results/scheduler_comparison_cpu.json)).
+
+**Goodput** (responses within 50 ms, per second):
+
+| Offered (req/s) | FIFO | Fixed (16, 20 ms) | Dynamic (16, 2 ms) | Dynamic (32, 5 ms) |
+|---:|---:|---:|---:|---:|
+| 200 | 197 | 196 | 197 | 197 |
+| 400 | 393 | 391 | 393 | 391 |
+| 600 | 583 | 575 | 588 | 586 |
+| 800 | 686 | 773 | 771 | 775 |
+| 1000 | 253 | 960 | 968 | 954 |
+| 1200 | 79* | 1,059 | 1,109 | 1,091* |
+
+**Latency, p50 / p99 in ms** (mean batch size in parentheses):
+
+| Offered (req/s) | FIFO | Fixed (16, 20 ms) | Dynamic (16, 2 ms) | Dynamic (32, 5 ms) |
+|---:|---:|---:|---:|---:|
+| 200 | 3.6 / 9.6 (1.0) | 23.9 / 38.7 (6.0) | 6.9 / 12.9 (1.9) | 10.6 / 16.8 (2.7) |
+| 800 | 26.3 / 82.3 (1.0) | 20.1 / 51.7 (15.1) | 6.4 / 60.1 (4.6) | 9.6 / 51.7 (6.7) |
+| 1200 | 51.6 / 98.2 (1.0)* | 22.2 / 76.2 (15.9) | 13.8 / 71.4 (10.7) | 15.4 / 82.9 (14.0)* |
+
+\* The load generator fell behind schedule at this level, so treat it as qualitative. Above 1,200 req/s every configuration's runs were invalid, because the client and server compete for the same 8 CPU cores. That is a limit of the test setup, not a measured server capacity.
+
+**Observations:**
+- **H1 is supported on this setup.** Peak goodput rose from **686 req/s (FIFO) to 1,109 req/s (dynamic, 16, 2 ms)**, about 1.6× more.
+- **Batching costs latency at low load.** At 200 req/s, FIFO answers in 3.6 ms (p50), while the fixed policy waits for its 20 ms timer (23.9 ms p50) and gains nothing. Dynamic batching with a short wait pays only about 3 ms extra.
+- **Batches grow with load on their own.** The dynamic policy's mean batch size went from 1.9 at 200 req/s to 10.7 at 1,200 req/s, because requests pile up while the previous batch executes.
+- **Checking the deadline only at dispatch isn't enough.** At 1,000 req/s, FIFO completed 10,276 requests but only 3,809 on time. Many requests were dispatched just *before* their deadline and finished just *after* it. A scheduler that predicts execution time would skip those (deadline-aware and profile-guided scheduling, both later on the roadmap).
+- With a capacity of 128, overload showed up mostly as `504`s, not `429`s. A full queue takes longer than 50 ms to drain, so requests expire before the queue ever fills. Sizing the queue to the deadline (Little's law) is future tuning work.
+- An M1 GPU (MPS) run is in [`scheduler_comparison_mps.json`](benchmarks/results/scheduler_comparison_mps.json), but most of its load levels were flagged invalid. The machine was under memory pressure (about 5 GB of swap in use), so it isn't summarized here, and it will be rerun on a quieter machine.
+
 ## Technology
 
 **ML:** PyTorch, NumPy, ONNX Runtime, FAISS
@@ -156,7 +199,7 @@ Poisson arrivals, 20 s per load level, 50 ms deadline, a single run per level.
 
 **Release 1: local platform**
 - [x] CNN model, model interface and baseline inference API
-- [ ] Async queues, request deadlines, bounded queues, dynamic batching
+- [x] Async queues, request deadlines, bounded queues, dynamic batching
 - [ ] Transformer workload with length-aware batching
 - [ ] Containerized multi-worker setup, Kubernetes manifests, Prometheus metrics
 - [ ] Reproducible benchmarks and technical write-up
