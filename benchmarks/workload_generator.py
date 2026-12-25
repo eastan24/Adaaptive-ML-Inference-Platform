@@ -15,6 +15,7 @@ distributed with mean 1/rate. This is the standard model for independent users.
 Reported:
     throughput   successful responses per second
     goodput      successful responses that finished within the deadline, per second
+    rejected     HTTP 429 (queue full)   expired: HTTP 504 (deadline passed in queue)
     p50/p95/p99  end-to-end client latency
     server-side  mean queue_ms vs execution_ms (where the time went)
 """
@@ -59,11 +60,16 @@ async def run(url: str, rate: float, duration: float, deadline_ms: float,
         async def one(payload: str, scheduled: float) -> None:
             rec = {"ok": False}
             try:
-                async with session.post(url, json={"image_b64": payload}) as r:
+                # The deadline travels with the request, so the server can drop
+                # work that can no longer be useful (HTTP 504).
+                body = {"image_b64": payload, "deadline_ms": deadline_ms}
+                async with session.post(url, json=body) as r:
                     rec["status"] = r.status
                     if r.status == 200:
                         rec["ok"] = True
-                        rec["server"] = (await r.json())["timing"]
+                        data = await r.json()
+                        rec["server"] = data["timing"]
+                        rec["batch_size"] = data.get("batch_size", 1)
                     else:
                         await r.read()
             except asyncio.TimeoutError:
@@ -121,12 +127,19 @@ async def run(url: str, rate: float, duration: float, deadline_ms: float,
             "max_ms": round(max(lat), 3),
             "server_mean_queue_ms": round(statistics.mean(r["server"]["queue_ms"] for r in ok), 3),
             "server_mean_execution_ms": round(statistics.mean(r["server"]["execution_ms"] for r in ok), 3),
+            "mean_batch_size": round(statistics.mean(r["batch_size"] for r in ok), 2),
         })
     errors: dict = {}
     for r in records:
         if not r["ok"]:
             errors[str(r["status"])] = errors.get(str(r["status"]), 0) + 1
     summary["errors"] = errors
+    # Overload outcomes, reported separately: a 429 is a fast, deliberate
+    # rejection (backpressure); a 504 means the server dropped a request whose
+    # deadline passed while it was queued. Both are better than a slow timeout.
+    summary["rejected_429"] = errors.get("429", 0)
+    summary["expired_504"] = errors.get("504", 0)
+    summary["timeouts"] = errors.get("timeout", 0)
     return summary
 
 
